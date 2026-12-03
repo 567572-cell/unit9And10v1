@@ -1,108 +1,115 @@
-using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 public class PlayerMovement : MonoBehaviour
 {
+    [Header("Running")]
+    public float forwardSpeed = 10f;    
+    public float speedIncrease = 0.1f;  
+    public float maxSpeed = 30f;       
 
-    public float movementSpeed = 1f;
-    public float jumpHeight;
-    public float rotationSpeed;
-    private float movementX;
-    private float movementY;
-    Animation anim;
+    [Header("Lanes")]
+    public Transform leftPos;           
+    public Transform middlePos;         
+    public Transform rightPos;          
+    public float laneChangeSpeed = 10f; 
+
+    [Header("Jumping")]
+    public float jumpForce = 7f;        // bigger number = higher jump
+
+    [Header("Other Objects")]
+    public GameManager gameManager;     // drag the GameManager object here
+
     Rigidbody rb;
-    int pos = 3;
+    int lane = 1;          // 0 = left, 1 = middle, 2 = right
+    bool isDead = false;
 
-    public Transform leftPos;
-    public Transform rightPos;
-    public Transform middlePos;
-
-    InputAction moveAction;
-    public GameObject groundPrefab;
-
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
         rb = GetComponent<Rigidbody>();
-
-        //initialise the actions
-        moveAction = InputSystem.actions.FindAction("Move");
-
-
     }
 
-    private void OnMove(InputValue movementValue)
+    void Update()
     {
-        Vector2 movementVector = movementValue.Get<Vector2>();
-        movementX = movementVector.x;
-        movementY = movementVector.y;
+        if (isDead) return;
+
+        // Change lane
+        if (Keyboard.current.aKey.wasPressedThisFrame && lane > 0)
+        {
+            lane = lane - 1;
+        }
+        if (Keyboard.current.dKey.wasPressedThisFrame && lane < 2)
+        {
+            lane = lane + 1;
+        }
+
+        // Jump (only when standing on something)
+        if (Keyboard.current.spaceKey.wasPressedThisFrame && IsGrounded())
+        {
+            rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
+        }
+
+        // Get faster over time
+        forwardSpeed = forwardSpeed + speedIncrease * Time.deltaTime;
+        if (forwardSpeed > maxSpeed)
+        {
+            forwardSpeed = maxSpeed;
+        }
+
+        // Fell off the edge
+        if (transform.position.y < -5f)
+        {
+            Die();
+        }
     }
 
-    // Update is called once per frame
+    // Physics movement goes in FixedUpdate
     void FixedUpdate()
     {
-        //Vector3 movement = new Vector3(movementX, 0.0f, movementY);
-        //rb.AddForce(movement * movementSpeed);
+        if (isDead) return;
+
+        // Work out the X position of the lane we want to be in
+        float targetX = middlePos.position.x;
+        if (lane == 0) targetX = leftPos.position.x;
+        if (lane == 2) targetX = rightPos.position.x;
+
+        // Move sideways towards that lane, keep falling/jumping speed, run forward
+        float sideSpeed = (targetX - rb.position.x) * laneChangeSpeed;
+        rb.linearVelocity = new Vector3(sideSpeed, rb.linearVelocity.y, forwardSpeed);
     }
 
-    private void Update()
+    bool IsGrounded()
     {
-        Move();
-        print("move=" + moveAction.ReadValue<Vector2>());
-
+        // Fire an invisible line 1.1 units down from the middle of the player.
+        // If it hits something, the player is standing on the ground.
+        return Physics.Raycast(transform.position, Vector3.down, 1.1f);
     }
 
-    private void Move()
+    // Runs when the player bumps into something solid
+    void OnCollisionEnter(Collision collision)
     {
-        float xInput = moveAction.ReadValue<Vector2>().x;
-
-
-        if (Keyboard.current.aKey.wasPressedThisFrame)
+        if (collision.gameObject.CompareTag("Obstacle"))
         {
-
-            if (pos < 2)
-            {
-                pos++;
-
-            }
+            Die();
         }
-        if (Keyboard.current.dKey.wasPressedThisFrame)
-        {
-            if ( pos > 0)
-            {
-                pos--;
-            }
-                
-        }
-        
-        rb.transform.position = new Vector3(leftPos.position.x, transform.position.y, transform.position.z);
-        if (pos == 0)
-        {
-            rb.transform.position = new Vector3(rightPos.position.x, transform.position.y, transform.position.z);
-        }
-        if (pos == 1)
-        {
-            rb.transform.position = new Vector3(middlePos.position.x, transform.position.y, transform.position.z);
-        }
-        if (pos == 2)
-        {
-            rb.transform.position = new Vector3(leftPos.position.x, transform.position.y, transform.position.z);
-        }
-        
-
-        print("input=" + xInput);
-        rb.linearVelocity = new Vector3(rb.linearVelocity.x, rb.linearVelocity.y,2);
-
-      
     }
-    private void OnTriggerEnter(Collider other)
+
+    // Runs when the player goes through a trigger (coins)
+    void OnTriggerEnter(Collider other)
     {
-        if (other.gameObject.CompareTag("Spawn"))
+        if (other.CompareTag("Coin"))
         {
-            Instantiate(groundPrefab, new Vector3(62.8f, 0, 67.4f), Quaternion.identity);
-
+            gameManager.AddCoin();
+            Destroy(other.gameObject);
         }
     }
 
+    void Die()
+    {
+        if (isDead) return;
+        isDead = true;
+        rb.linearVelocity = Vector3.zero;
+        rb.isKinematic = true;   // freezes the player where they are
+        gameManager.GameOver();
+    }
 }
